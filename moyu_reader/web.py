@@ -10,6 +10,7 @@ import tempfile
 import unicodedata
 from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 
+import chardet
 import requests
 from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 
