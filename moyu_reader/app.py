@@ -570,7 +570,7 @@ class ReaderApp(OverlayMixin, BookshelfUIMixin):
             self._ensure_overlay_owned_by_root()
             self.root.after_idle(self._ensure_overlay_owned_by_root)
             self._opacity = 35                         # 摸鱼模式默认 35%
-            self._apply_topmost()                      # 主窗与浮层一起置顶
+            self._apply_topmost()                      # 按“窗口置顶”设置恢复层级
             # 白色基准 + 整窗 alpha 淡出（真透明，桌面透出）
             self._apply_window_opacity()
             self._apply_text_opacity()                 # 按白色背景基准重渲正文
@@ -742,7 +742,7 @@ class ReaderApp(OverlayMixin, BookshelfUIMixin):
         win.transient(self.root)
         win.resizable(False, False)
         win.configure(bg=self.TOOLBAR_BG)
-        if self._transparent_bg or self.var_topmost.get():
+        if self.var_topmost.get():
             win.attributes("-topmost", True)
         self._opacity_win = win
 
@@ -878,8 +878,8 @@ class ReaderApp(OverlayMixin, BookshelfUIMixin):
         self._apply_topmost()
 
     def _apply_topmost(self):
-        """摸鱼模式强制置顶；普通模式跟随菜单勾选。主窗与正文浮层必须同步。"""
-        enabled = self._transparent_bg or self.var_topmost.get()
+        """窗口置顶完全由菜单勾选控制，主窗、正文和工具面板同步。"""
+        enabled = self.var_topmost.get()
         self.root.attributes("-topmost", enabled)
         self._text_win.attributes("-topmost", enabled)
         for attribute in ("_bookshelf_win", "_opacity_win"):

@@ -32,7 +32,7 @@ class BookshelfUIMixin:
         win.configure(bg=self.WINDOW_BG)
         win.resizable(True, True)
         win.minsize(540, 360)
-        if self._transparent_bg or self.var_topmost.get():
+        if self.var_topmost.get():
             win.attributes("-topmost", True)
         win.protocol("WM_DELETE_WINDOW", self._close_bookshelf_window)
         self._bookshelf_win = win
