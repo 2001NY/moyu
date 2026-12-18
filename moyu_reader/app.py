@@ -166,7 +166,7 @@ class ReaderApp(OverlayMixin):
         self.var_font_size = tk.IntVar(value=self.DEFAULT_FONT_SIZE)
         self.var_line_spacing = tk.IntVar(value=self.DEFAULT_LINE_SPACING)
         self.var_topmost = tk.BooleanVar(value=False)
-        self.var_status = tk.StringVar(value="就绪 — 右键打开菜单 | 输入网址或打开TXT")
+        self.var_status = tk.StringVar(value="")
         self.var_url = tk.StringVar()
         self.var_page_info = tk.StringVar()
 
@@ -436,8 +436,8 @@ class ReaderApp(OverlayMixin):
         self._read_area.bind("<Configure>", self._schedule_overlay_sync)
         self.text_frame.bind("<Configure>", self._schedule_overlay_sync)
         # 无属主方案：主窗被激活/点击时把浮层重新抬到主窗之上（属主关系会禁用 ULW 合成）
-        self.root.bind("<FocusIn>", lambda e: self._text_win.lift(self.root))
-        self.root.bind("<Activate>", lambda e: self._text_win.lift(self.root))
+        self.root.bind("<FocusIn>", self._raise_reader_layers)
+        self.root.bind("<Activate>", self._raise_reader_layers)
         self.root.bind("<Button-1>", self._on_root_click)
         # 从最小化恢复（老板键/任务栏）：重新显示并对齐文字浮层
         self.root.bind("<Map>", self._on_window_restored)
@@ -517,7 +517,7 @@ class ReaderApp(OverlayMixin):
         if event is not None and event.widget not in (
                 self.root, self._read_area, self.text_frame, self.lbl_title):
             return
-        self._text_win.lift(self.root)
+        self._raise_reader_layers()
         self.root.focus_set()
 
     # ────────────────────────────────────
@@ -690,10 +690,12 @@ class ReaderApp(OverlayMixin):
     def _open_opacity_dialog(self):
         """打开透明度调节面板：窗口和字体两条独立滑块。"""
         if self._opacity_win is not None and self._opacity_win.winfo_exists():
-            self._opacity_win.lift()
+            self._raise_opacity_window()
+            self._opacity_win.focus_set()
             return
 
         win = tk.Toplevel(self.root)
+        win.withdraw()
         win.title("透明度调节")
         win.transient(self.root)
         win.resizable(False, False)
@@ -756,18 +758,36 @@ class ReaderApp(OverlayMixin):
         close_button.pack(side=LEFT, padx=5)
         self._bind_button_hover(close_button, self.ACCENT, self.ACCENT_HOVER)
 
-        tk.Label(
-            win,
-            text="窗口透明度作用于整个窗口；文字由独立浮层渲染，两者互不影响。",
-            bg=self.TOOLBAR_BG, fg=self.MUTED_FG,
-            font=("Microsoft YaHei", 8),
-        ).grid(row=3, column=0, columnspan=3, padx=18, pady=(2, 16))
 
+        win.bind("<FocusIn>", lambda _event: self._raise_opacity_window(), add="+")
         win.update_idletasks()
-        x = self.root.winfo_rootx() + (self.root.winfo_width() - win.winfo_width()) // 2
-        y = self.root.winfo_rooty() + (self.root.winfo_height() - win.winfo_height()) // 2
-        win.geometry(f"+{x}+{y}")
-        self.var_status.set("透明度调节面板已打开")
+
+        width = max(win.winfo_reqwidth(), win.winfo_width())
+        height = max(win.winfo_reqheight(), win.winfo_height())
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - width) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - height) // 2
+        x = max(0, min(x, win.winfo_screenwidth() - width))
+        y = max(0, min(y, win.winfo_screenheight() - height))
+
+        win.geometry(f"{width}x{height}+{x}+{y}")
+        win.deiconify()
+        win.update_idletasks()
+
+        # 系统标题栏和边框会改变外层窗口尺寸，映射后再按真实客户区校正一次。
+        root_center_x = self.root.winfo_rootx() + self.root.winfo_width() // 2
+        root_center_y = self.root.winfo_rooty() + self.root.winfo_height() // 2
+        dialog_center_x = win.winfo_rootx() + win.winfo_width() // 2
+        dialog_center_y = win.winfo_rooty() + win.winfo_height() // 2
+        x += root_center_x - dialog_center_x
+        y += root_center_y - dialog_center_y
+        x = max(0, min(x, win.winfo_screenwidth() - width))
+        y = max(0, min(y, win.winfo_screenheight() - height))
+        win.geometry(f"{width}x{height}+{x}+{y}")
+        win.update_idletasks()
+
+        self._raise_reader_layers()
+        win.focus_set()
+
     def _on_opacity_scale(self, which: str, value):
         """滑块拖动回调：实时应用 + 更新百分比标签"""
         v = float(value)
@@ -806,23 +826,26 @@ class ReaderApp(OverlayMixin):
         enabled = self._transparent_bg or self.var_topmost.get()
         self.root.attributes("-topmost", enabled)
         self._text_win.attributes("-topmost", enabled)
+        try:
+            if (self._opacity_win is not None
+                    and self._opacity_win.winfo_exists()):
+                self._opacity_win.attributes("-topmost", enabled)
+        except tk.TclError:
+            pass
         if enabled:
-            self._text_win.lift(self.root)
+            self._raise_reader_layers()
 
     def _toggle_toolbar(self):
         """显示/隐藏顶部工具栏"""
         if self._transparent_bg:
-            self.var_status.set("摸鱼模式下工具栏保持隐藏")
             return
         if self._toolbar_visible:
             self.toolbar.pack_forget()
             self._toolbar_visible = False
-            self.var_status.set("工具栏已隐藏 — 右键菜单可恢复")
         else:
             # 重新 pack 到最顶部
             self.toolbar.pack(fill=X, before=self.text_frame)
             self._toolbar_visible = True
-            self.var_status.set("工具栏已显示")
 
     def _on_boss_key(self):
         if self._transparent_bg:
@@ -1016,7 +1039,7 @@ class ReaderApp(OverlayMixin):
     def _on_fetch(self):
         url = self.var_url.get().strip()
         if not url:
-            self.var_status.set("请输入网址")
+            self.entry_url.focus_set()
             return
         if not url.startswith(("http://", "https://")):
             url = "https://" + url
@@ -1033,14 +1056,12 @@ class ReaderApp(OverlayMixin):
         if cached is not None:
             self._fetching = False
             self.btn_fetch.config(state=tk.NORMAL)
-            self._on_fetch_done(
-                url, cached, generation, from_cache=True
-            )
+            self._on_fetch_done(url, cached, generation)
             return
 
         self._fetching = True
         self.btn_fetch.config(state=tk.DISABLED)
-        self.var_status.set(f"正在抓取: {url} ...")
+        self.var_status.set("正在抓取…")
 
         def _do():
             try:
@@ -1057,7 +1078,7 @@ class ReaderApp(OverlayMixin):
         threading.Thread(target=_do, daemon=True).start()
 
     def _on_fetch_done(
-            self, url: str, result: dict, generation: int, from_cache: bool = False):
+            self, url: str, result: dict, generation: int):
         if generation != self._load_generation:
             return
         self._fetching = False
@@ -1086,8 +1107,7 @@ class ReaderApp(OverlayMixin):
         self.btn_prev.config(state=tk.NORMAL if self.history else tk.DISABLED)
         self.btn_next.config(state=tk.NORMAL if self.next_url else tk.DISABLED)
         self.var_page_info.set("")
-        suffix = "（缓存）" if from_cache else ""
-        self.var_status.set(f"已加载: {result['title']}{suffix}")
+        self.var_status.set("")
         self._schedule_prefetch_after_display(url, self.next_url, generation)
 
     def _on_fetch_error(self, msg: str, generation: int):
@@ -1095,7 +1115,7 @@ class ReaderApp(OverlayMixin):
             return
         self._fetching = False
         self.btn_fetch.config(state=tk.NORMAL)
-        self.var_status.set(f"抓取失败: {msg}")
+        self.var_status.set("")
         messagebox.showerror("抓取失败", f"无法获取页面内容：\n{msg}")
 
     # ────────────────────────────────────
@@ -1103,7 +1123,6 @@ class ReaderApp(OverlayMixin):
     # ────────────────────────────────────
     def _on_open_txt(self):
         if self._loading_txt:
-            self.var_status.set("正在读取 TXT，请稍候…")
             return
         filepath = filedialog.askopenfilename(
             title="打开小说文件",
@@ -1119,7 +1138,7 @@ class ReaderApp(OverlayMixin):
         self._loading_txt = True
         self.btn_fetch.config(state=tk.NORMAL)
         self.btn_open.config(state=tk.DISABLED)
-        self.var_status.set(f"正在读取: {os.path.basename(filepath)} …")
+        self.var_status.set("正在读取…")
 
         def _load():
             try:
@@ -1146,16 +1165,15 @@ class ReaderApp(OverlayMixin):
         self.next_url = None
         self.history.clear()
         self._show_txt_page()
-        self.var_status.set(
-            f"已加载: {os.path.basename(filepath)} ({self.txt_book.total} 章/页)"
-        )
+        self.var_status.set("")
+
 
     def _on_txt_error(self, msg: str, generation: int):
         if generation != self._load_generation:
             return
         self._loading_txt = False
         self.btn_open.config(state=tk.NORMAL)
-        self.var_status.set("TXT 打开失败")
+        self.var_status.set("")
         messagebox.showerror("打开失败", f"无法读取文件：\n{msg}")
 
     def _show_txt_page(self):

@@ -18,6 +18,9 @@ from .win32 import (
     _WM_MOUSEWHEEL, _WNDPROC, _WS_EX_LAYERED, _gdi32, _kernel32, _user32,
 )
 
+# 只调整 Z-order，不移动、不缩放、也不抢焦点。
+_SWP_ORDER_ONLY = 0x0001 | 0x0002 | _SWP_NOACTIVATE
+
 
 class OverlayMixin:
     """Transparent text rendering and Win32 window integration."""
@@ -54,19 +57,21 @@ class OverlayMixin:
         if self._ov_img is None or w != self._ov_src_w or h > self._ov_src_h:
             self._render_overlay()
         self._blit_overlay()
-        # 无属主：用 lift 维持「浮层恒在主窗之上」（属主关系会禁用 DWM 对 ULW 的合成）
-        try:
-            self._text_win.lift(self.root)
-        except Exception:
-            pass
+        # 无属主方案下正文浮层需要单独维持层级；同时确保透明度面板不被压到下面。
+        self._raise_reader_layers()
+
+    def _top_level_hwnd(self, window):
+        """返回 Tk 窗口最外层 HWND，而不是受父窗裁剪的 TkChild。"""
+        if _user32 is None:
+            return 0
+        child = int(window.winfo_id())
+        parent = _user32.GetParent(child)
+        return int(parent or child)
 
     def _overlay_wrapper_hwnd(self):
         """Tk 在 Windows 上把 Toplevel 包在 TkTopLevel 中；winfo_id() 是
         受父窗口裁剪的 TkChild。移动/缩放必须作用于外层 TkTopLevel。"""
-        if _user32 is None:
-            return 0
-        child = self._text_win.winfo_id()
-        return _user32.GetParent(child) or child
+        return self._top_level_hwnd(self._text_win)
 
     def _position_overlay_window(self, x, y, w, h):
         """同步外层窗口矩形，内部的 TkChild 再按相对坐标做 ULW 合成。"""
@@ -510,7 +515,6 @@ class OverlayMixin:
         self._opacity = pct
         self._apply_window_opacity()
         self._schedule_overlay_raise()
-        self._update_opacity_status()
 
     def _apply_window_opacity(self):
         """应用窗口透明度，并保持极简外壳与阅读纸张的层级。"""
@@ -553,16 +557,59 @@ class OverlayMixin:
         self._text_opacity = pct
         self._blit_overlay()
         self._schedule_overlay_raise()
-        self._update_opacity_status()
 
-    def _raise_overlay(self):
-        """主窗透明度变化可能改变 Windows 顶层窗口层级，必须重新抬起正文浮层。"""
-        if self._closing or self._text_win.state() == "withdrawn":
+    def _raise_reader_layers(self, _event=None):
+        """建立主窗、正文浮层、设置面板的正确层级。"""
+        if self._closing:
             return
         try:
-            self._text_win.lift(self.root)
+            if self._text_win.state() != "withdrawn":
+                self._text_win.lift(self.root)
         except tk.TclError:
             pass
+        self._raise_opacity_window()
+
+    def _raise_opacity_window(self, _event=None):
+        """透明度面板打开时，将其置于正文浮层之上。"""
+        win = getattr(self, "_opacity_win", None)
+        if win is None:
+            return
+        try:
+            if not win.winfo_exists() or not win.winfo_viewable():
+                return
+            win.lift()
+            self._order_overlay_below_opacity_window(win)
+        except tk.TclError:
+            pass
+
+    def _order_overlay_below_opacity_window(self, dialog):
+        """用 Win32 精确排出「面板 → 正文浮层 → 主窗」的 Z-order。
+
+        Tk 的 lift() 在提升 transient 对话窗时会连带抬升其 owner，
+        可能把正文浮层压到主窗下面，因此最后一步必须由 SetWindowPos 完成。
+        """
+        if _user32 is None or self._closing:
+            return
+        try:
+            if self._text_win.state() == "withdrawn":
+                return
+            overlay = self._overlay_wrapper_hwnd()
+            dialog_hwnd = self._top_level_hwnd(dialog)
+            if not overlay or not dialog_hwnd:
+                return
+            # hWndInsertAfter=dialog：正文浮层紧邻透明度面板下方，但仍高于主窗。
+            _user32.SetWindowPos(
+                overlay, ctypes.c_void_p(dialog_hwnd),
+                0, 0, 0, 0, _SWP_ORDER_ONLY,
+            )
+        except Exception as e:
+            self._dbg("order overlay under opacity dialog exception %r" % e)
+
+    def _raise_overlay(self):
+        """主窗透明度变化可能改变浮层层级，重新校正整套窗口顺序。"""
+        if self._closing or self._text_win.state() == "withdrawn":
+            return
+        self._raise_reader_layers()
 
     def _schedule_overlay_raise(self):
         """等 root alpha 的系统变更落地后，再到空闲期校正一次层级。"""
@@ -672,11 +719,6 @@ class OverlayMixin:
         与主窗 -alpha（窗口透明度）互不干扰。"""
         self._render_overlay()
         self._blit_overlay()
-
-    def _update_opacity_status(self):
-        self.var_status.set(
-            f"窗口透明度: {self._opacity:.0f}% | 字体透明度: {self._text_opacity:.0f}%"
-        )
 
     def _cleanup_overlay(self):
         self._uninstall_overlay_wheel_hooks()
