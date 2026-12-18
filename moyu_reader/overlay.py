@@ -513,16 +513,39 @@ class OverlayMixin:
         self._update_opacity_status()
 
     def _apply_window_opacity(self):
-        """窗口透明度：主窗口整窗 -alpha（真·透明，桌面透出）。
-        正文文字在独立浮层窗口中，不随 alpha 淡出，保持恒定。"""
-        base = self.FISH_BG if self._transparent_bg else self.LIGHT_BG
-        self.root.attributes("-alpha", self._opacity / 100.0)
-        self.root.configure(bg=base)
-        for w in (self.toolbar, self.lbl_title, self.text_frame, self._read_area,
-                  self.nav_bar, self.status_bar, self.lbl_page_info, self.lbl_url):
-            w.configure(bg=base)
-        self.lbl_title.config(fg=self.FISH_FG if self._transparent_bg else self.LIGHT_FG)
+        """应用窗口透明度，并保持极简外壳与阅读纸张的层级。"""
+        fish = self._transparent_bg
+        reading_bg = self.FISH_BG if fish else self.LIGHT_BG
+        shell_bg = self.FISH_BG if fish else self.WINDOW_BG
+        toolbar_bg = self.FISH_BG if fish else self.TOOLBAR_BG
 
+        self.root.attributes("-alpha", self._opacity / 100.0)
+        self.root.configure(bg=shell_bg)
+        self.toolbar.configure(bg=toolbar_bg)
+        self.lbl_url.configure(
+            bg=toolbar_bg,
+            fg=self.FISH_FG if fish else self.ACCENT,
+        )
+
+        for widget in (self.text_frame, self._read_area):
+            widget.configure(bg=reading_bg)
+        self.text_frame.configure(
+            highlightthickness=0 if fish else 1,
+            highlightbackground=self.BORDER,
+            highlightcolor=self.BORDER,
+        )
+        self.text_frame.pack_configure(
+            padx=0 if fish else 20,
+            pady=0 if fish else (12, 8),
+        )
+
+        for widget in (
+            self.lbl_title, self.nav_bar, self.status_bar, self.lbl_page_info,
+        ):
+            widget.configure(bg=shell_bg)
+        self.lbl_title.configure(fg=self.FISH_FG if fish else self.LIGHT_FG)
+        self.status_bar.configure(fg=self.MUTED_FG)
+        self.lbl_page_info.configure(fg=self.MUTED_FG)
     def _set_text_opacity(self, pct: float):
         """设置字体透明度（0-100，无极）：只改 UpdateLayeredWindow 的
         SourceConstantAlpha（不重渲），0% 文字完全隐形、100% 完全不透明。"""

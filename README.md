@@ -38,22 +38,48 @@
 
 ### 方式二：从源码运行
 
-```bash
+要求 Windows 10/11 和 Python 3.11 或更高版本。推荐使用仓库自带的启动脚本：它会创建项目专用的 `.venv`、在缺少依赖时安装依赖，再启动阅读器。这样即使同时使用 Conda，也不会误用 Conda 环境里的 Python。
+
+在 PowerShell 中运行：
+
+```powershell
 # 克隆仓库
 git clone https://github.com/gzg66/moyu-reader.git
 cd moyu-reader
 
-# 安装依赖（需要 Python 3.11+）
-pip install .
-# 或使用 uv（推荐）
-uv sync
-
-# 运行
-python main.py
-# 或作为模块运行
-python -m moyu_reader
+# 快速启动（首次运行会创建 .venv 并安装依赖）
+.\启动.ps1
 ```
 
+也可以手动安装并运行。请始终使用项目虚拟环境中的 Python：
+
+```powershell
+# 创建项目虚拟环境
+py -3 -m venv .venv
+
+# 安装项目及其依赖
+.\.venv\Scripts\python.exe -m pip install .
+
+# 启动 GUI
+.\.venv\Scripts\python.exe main.py
+# 或作为模块运行
+.\.venv\Scripts\python.exe -m moyu_reader
+```
+
+也可以先激活虚拟环境，再使用简短命令：
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python main.py
+```
+
+如果 PowerShell 阻止执行本地脚本，可只对这一次启动放宽限制：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\启动.ps1
+```
+
+不要在没有激活项目虚拟环境时直接运行 `python main.py`；这可能调用系统或 Conda 的 Python，并报 `No module named 'ttkbootstrap'`。
 ## 🧩 项目结构
 
 ```text
@@ -65,6 +91,7 @@ moyu_reader/
   win32.py     # Windows API 声明
   __main__.py  # python -m moyu_reader 入口
 main.py        # 兼容入口，保持 python main.py 可用
+启动.ps1       # Windows PowerShell 快速启动脚本
 ```
 
 ## 📦 依赖

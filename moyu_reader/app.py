@@ -10,7 +10,7 @@ from collections import OrderedDict
 from tkinter import filedialog, messagebox
 
 import ttkbootstrap as ttk
-from ttkbootstrap.constants import BOTH, BOTTOM, CENTER, INFO, LEFT, PRIMARY, RIGHT, W, X, Y
+from ttkbootstrap.constants import BOTH, BOTTOM, CENTER, LEFT, RIGHT, W, X, Y
 
 from .overlay import OverlayMixin
 from .txt import TxtBook
@@ -25,7 +25,7 @@ class ReaderApp(OverlayMixin):
     PREFETCH_PAGES = 2
     PAGE_CACHE_LIMIT = 20
     WHEEL_TURN_COOLDOWN = 0.45
-    MIN_WINDOW_SIZE = (400, 300)
+    MIN_WINDOW_SIZE = (520, 380)
     MIN_FISH_SIZE = (240, 160)
     RESIZE_EDGE = 10
     FONT_CHOICES = [
@@ -38,12 +38,20 @@ class ReaderApp(OverlayMixin):
     # 分层浮层调试：把真实机器上的 ULW 结果 / 窗口状态写到临时日志，定位真机不显示问题
     DEBUG_LAYERED = os.environ.get("MOYU_DEBUG_LAYERED") == "1"
     _DBG_PATH = os.path.join(os.environ.get("TEMP", "."), "moyu_debug.log")
-    # 普通 / 摸鱼模式基准色。摸鱼模式使用白色半透明背景，不再切换为黑色主题。
-    LIGHT_BG = "#FFFFFF"        # 亮色模式窗口底色
-    LIGHT_FG = "#333333"        # 亮色模式文字色
-    FISH_BG = "#FFFFFF"         # 摸鱼模式窗口底色
-    FISH_FG = "#333333"         # 摸鱼模式文字色
-    # 字体名 → Windows 字体文件（Pillow 需要具体文件；缺失回退微软雅黑）
+    # 界面配色：暖灰外壳、白色纸张、低饱和墨绿色主操作
+    WINDOW_BG = "#F3F5F6"
+    TOOLBAR_BG = "#FFFFFF"
+    LIGHT_BG = "#FCFCFB"
+    FISH_BG = "#FFFFFF"
+    LIGHT_FG = "#263238"
+    FISH_FG = "#263238"
+    MUTED_FG = "#7B8794"
+    BORDER = "#E3E7EA"
+    SOFT_HOVER = "#EEF2F3"
+    ACCENT = "#2F5D62"
+    ACCENT_HOVER = "#244B4F"
+
+    # 字体名到 Windows 字体文件；Pillow 需要具体文件，缺失时回退微软雅黑
     FONT_FILES = {
         "Microsoft YaHei": "msyh.ttc",
         "SimSun": "simsun.ttc",
@@ -59,15 +67,15 @@ class ReaderApp(OverlayMixin):
         "msyh.ttc", "seguisym.ttf", "segoeui.ttf",
     )
     # 正文排版内边距（px）
-    READ_PAD_X = 20
-    READ_PAD_TOP = 14
-    READ_PAD_BOTTOM = 14
+    READ_PAD_X = 28
+    READ_PAD_TOP = 18
+    READ_PAD_BOTTOM = 24
 
     def __init__(self):
         self.root = ttk.Window(
-            title="小说阅读器",
+            title="Moyu Reader · 摸鱼阅读器",
             themename="litera",
-            size=(860, 680),
+            size=(960, 720),
             minsize=self.MIN_WINDOW_SIZE,
         )
         self.root.resizable(True, True)
@@ -172,110 +180,170 @@ class ReaderApp(OverlayMixin):
     #              界面构建
     # ────────────────────────────────────
     def _build_ui(self):
-        # 用原生 tk.Frame 作容器（ttk.Frame 不支持直接改 bg，透明会失效）
-        self._default_bg = self.root.cget("bg")
+        self._default_bg = self.WINDOW_BG
+        self.root.configure(bg=self.WINDOW_BG)
 
-        # ═══ 状态栏 ═══
-        # 注意：必须最先 pack（side=BOTTOM 抢占底部条带），否则正文的高请求尺寸
-        # 可能把状态栏挤没。与 _rebuild_layout 的顺序保持一致。
+        # 状态栏最先 pack 到底部，避免被正文区域挤出
         self.status_bar = tk.Label(
             self.root, textvariable=self.var_status,
-            relief=tk.SUNKEN, anchor=W, padx=6, pady=2,
-            font=("Microsoft YaHei", 9), bg=self._default_bg, fg="#777777",
+            relief=tk.FLAT, bd=0, anchor=W, padx=24, pady=8,
+            font=("Microsoft YaHei", 8), bg=self.WINDOW_BG, fg=self.MUTED_FG,
         )
         self.status_bar.pack(fill=X, side=BOTTOM)
 
-        # ═══ 顶部工具栏（可隐藏） ═══
-        self.toolbar = tk.Frame(self.root, bg=self._default_bg, padx=5, pady=3)
+        # 顶部工具栏：白色留白、低饱和主色和轻量描边
+        self.toolbar = tk.Frame(
+            self.root, bg=self.TOOLBAR_BG, padx=20, pady=14,
+            highlightthickness=0,
+        )
         self.toolbar.pack(fill=X)
 
-        self.lbl_url = tk.Label(self.toolbar, text="网址:", bg=self._default_bg,
-                                font=("Microsoft YaHei", 10))
-        self.lbl_url.pack(side=LEFT, padx=(0, 4))
-        self.entry_url = ttk.Entry(self.toolbar, textvariable=self.var_url, width=55)
-        self.entry_url.pack(side=LEFT, fill=X, expand=True, padx=(0, 4))
+        self.lbl_url = tk.Label(
+            self.toolbar, text="MOYU", bg=self.TOOLBAR_BG, fg=self.ACCENT,
+            font=("Segoe UI Semibold", 11),
+        )
+        self.lbl_url.pack(side=LEFT, padx=(0, 18))
+
+        self.entry_url = tk.Entry(
+            self.toolbar, textvariable=self.var_url,
+            width=55, relief=tk.FLAT, bd=0,
+            bg="#F7F8F9", fg=self.LIGHT_FG,
+            insertbackground=self.LIGHT_FG,
+            selectbackground="#CFE0E1", selectforeground=self.LIGHT_FG,
+            highlightthickness=1, highlightbackground=self.BORDER,
+            highlightcolor=self.ACCENT, font=("Microsoft YaHei", 10),
+        )
+        self.entry_url.pack(side=LEFT, fill=X, expand=True, padx=(0, 12), ipady=8)
         self.entry_url.bind("<Return>", lambda e: self._on_fetch())
 
-        self.btn_fetch = ttk.Button(
-            self.toolbar, text="抓取", bootstyle=PRIMARY, width=6, command=self._on_fetch,
+        self.btn_fetch = tk.Button(
+            self.toolbar, text="抓取", command=self._on_fetch,
+            width=7, padx=10, pady=8,
+            bg=self.ACCENT, fg="#FFFFFF",
+            activebackground=self.ACCENT_HOVER, activeforeground="#FFFFFF",
+            disabledforeground="#C6D1D2", relief=tk.FLAT, bd=0,
+            highlightthickness=0, cursor="hand2", takefocus=0,
+            font=("Microsoft YaHei", 9, "bold"),
         )
-        self.btn_fetch.pack(side=LEFT, padx=2)
+        self.btn_fetch.pack(side=LEFT)
+        self._bind_button_hover(self.btn_fetch, self.ACCENT, self.ACCENT_HOVER)
 
-        self.btn_open = ttk.Button(
-            self.toolbar, text="打开TXT", bootstyle=INFO, width=8, command=self._on_open_txt,
+        self.btn_open = tk.Button(
+            self.toolbar, text="打开 TXT", command=self._on_open_txt,
+            width=9, padx=10, pady=8,
+            bg=self.TOOLBAR_BG, fg=self.LIGHT_FG,
+            activebackground=self.SOFT_HOVER, activeforeground=self.LIGHT_FG,
+            disabledforeground="#B6BFC5", relief=tk.FLAT, bd=0,
+            highlightthickness=1, highlightbackground=self.BORDER,
+            highlightcolor=self.BORDER, cursor="hand2", takefocus=0,
+            font=("Microsoft YaHei", 9),
         )
-        self.btn_open.pack(side=LEFT, padx=2)
+        self.btn_open.pack(side=LEFT, padx=(10, 0))
+        self._bind_button_hover(self.btn_open, self.TOOLBAR_BG, self.SOFT_HOVER)
 
-        # ═══ 标题 ═══
+        # 保留标题控件以兼容旧逻辑，但不再占用界面高度
         self.lbl_title = tk.Label(
             self.root, text="", font=("Microsoft YaHei", 14, "bold"),
-            anchor=CENTER, bg=self._default_bg, fg="#333333", pady=4,
+            anchor=CENTER, bg=self.WINDOW_BG, fg=self.LIGHT_FG, pady=0,
         )
-        self.lbl_title.pack(fill=X)
 
-        # ═══ 正文阅读区 ═══
-        # 主窗里放滚动条 + 阅读区占位 _read_area（背景随主窗一起淡出）；
-        # 真正的正文由浮层 _text_win 以 UpdateLayeredWindow 逐像素 alpha 渲染。
-        self.text_frame = tk.Frame(self.root, bg=self._default_bg)
-        self.text_frame.pack(fill=BOTH, expand=True, padx=4, pady=2)
+        # 阅读区做成一张安静的纸张卡片，正文由透明浮层渲染
+        self.text_frame = tk.Frame(
+            self.root, bg=self.LIGHT_BG,
+            highlightthickness=1, highlightbackground=self.BORDER,
+            highlightcolor=self.BORDER,
+        )
+        self.text_frame.pack(fill=BOTH, expand=True, padx=20, pady=(12, 8))
 
-        self.scrollbar = ttk.Scrollbar(self.text_frame, bootstyle="round",
-                                       command=self._on_scrollbar)
-        self.scrollbar.pack(side=RIGHT, fill=Y)
+        self.scrollbar = ttk.Scrollbar(
+            self.text_frame, bootstyle="thin", command=self._on_scrollbar,
+        )
+        self.scrollbar.pack(side=RIGHT, fill=Y, padx=(0, 2), pady=4)
 
-        self._read_area = tk.Frame(self.text_frame, bg=self._default_bg)
+        self._read_area = tk.Frame(self.text_frame, bg=self.LIGHT_BG)
         self._read_area.pack(side=LEFT, fill=BOTH, expand=True)
 
-        # 浮层是纯位图窗口（无子控件）：拖动 / 滚轮 / 右键都绑在 _text_win 本身。
-        # 窗口透明度到 0 时主窗不可见，仍可由浮层拖动 / 滚轮 / 右键。
         self._text_win.bind("<ButtonPress-1>", self._on_text_press)
         self._text_win.bind("<B1-Motion>", self._on_text_motion)
         self._text_win.bind("<ButtonRelease-1>", self._on_text_release)
         self._text_win.bind("<Motion>", self._on_text_hover)
         self._text_win.bind("<Leave>", self._on_text_leave)
-        # 浮层重绘/重现时补一次 blit（保险：万一 ULW 内容被系统重绘清掉）
         self._text_win.bind("<Expose>", lambda e: self._blit_overlay())
         self._text_win.bind("<Map>", lambda e: self._blit_overlay())
 
-        # ═══ 底部翻页栏 ═══
-        self.nav_bar = tk.Frame(self.root, bg=self._default_bg, padx=5, pady=2)
+        # 底部翻页栏：隐藏按钮轮廓，只保留清晰的操作文字
+        self.nav_bar = tk.Frame(self.root, bg=self.WINDOW_BG, padx=20, pady=8)
         self.nav_bar.pack(fill=X)
 
-        self.btn_prev = ttk.Button(
-            self.nav_bar, text="← 上一页", width=10, command=self._on_prev,
+        self.btn_prev = tk.Button(
+            self.nav_bar, text="上一页", width=8, padx=10, pady=5,
+            command=self._on_prev, bg=self.WINDOW_BG, fg=self.MUTED_FG,
+            activebackground=self.SOFT_HOVER, activeforeground=self.LIGHT_FG,
+            disabledforeground="#B8C0C7", relief=tk.FLAT, bd=0,
+            highlightthickness=0, cursor="hand2", takefocus=0,
+            font=("Microsoft YaHei", 9),
         )
         self.btn_prev.pack(side=LEFT)
+        self._bind_button_hover(self.btn_prev, self.WINDOW_BG, self.SOFT_HOVER)
         self.btn_prev.config(state=tk.DISABLED)
 
         self.lbl_page_info = tk.Label(
             self.nav_bar, textvariable=self.var_page_info,
-            anchor=CENTER, bg=self._default_bg, font=("Microsoft YaHei", 10),
+            anchor=CENTER, bg=self.WINDOW_BG, fg=self.MUTED_FG,
+            font=("Microsoft YaHei", 9),
         )
         self.lbl_page_info.pack(side=LEFT, fill=X, expand=True)
 
-        self.btn_next = ttk.Button(
-            self.nav_bar, text="下一页 →", width=10, command=self._on_next,
+        self.btn_next = tk.Button(
+            self.nav_bar, text="下一页", width=8, padx=10, pady=5,
+            command=self._on_next, bg=self.WINDOW_BG, fg=self.MUTED_FG,
+            activebackground=self.SOFT_HOVER, activeforeground=self.LIGHT_FG,
+            disabledforeground="#B8C0C7", relief=tk.FLAT, bd=0,
+            highlightthickness=0, cursor="hand2", takefocus=0,
+            font=("Microsoft YaHei", 9),
         )
         self.btn_next.pack(side=RIGHT)
+        self._bind_button_hover(self.btn_next, self.WINDOW_BG, self.SOFT_HOVER)
         self.btn_next.config(state=tk.DISABLED)
 
-        # 初始化配色 + 渲染正文 + 对齐浮层
         self._apply_window_opacity()
-        # 只处理挂起的几何计算，不进入 update() 的完整事件泵，避免在构建期间
-        # 重入 Configure 回调。
         self.root.update_idletasks()
-        self._text_win.deiconify()       # ⚠️ 必须先映射浮层：样式设置和 ULW 都要在映射状态下做
-        self._ensure_overlay_layered()   # 映射状态下设 WS_EX_LAYERED + FRAMECHANGED
-        self._sync_text_overlay()        # 渲染 + blit + lift
+        self._text_win.deiconify()
+        self._ensure_overlay_layered()
+        self._sync_text_overlay()
 
+    @staticmethod
+    def _bind_button_hover(button, normal_bg, hover_bg):
+        button.bind(
+            "<Enter>",
+            lambda _event, b=button, bg=hover_bg: (
+                b.configure(bg=bg) if str(b.cget("state")) != tk.DISABLED else None
+            ),
+        )
+        button.bind(
+            "<Leave>",
+            lambda _event, b=button, bg=normal_bg: b.configure(bg=bg),
+        )
     # ────────────────────────────────────
     #           右键菜单（替代设置面板）
     # ────────────────────────────────────
     def _build_context_menu(self):
-        self.ctx_menu = tk.Menu(self.root, tearoff=0, font=("Microsoft YaHei", 10))
+        menu_options = {
+            "tearoff": 0,
+            "font": ("Microsoft YaHei", 9),
+            "bg": self.TOOLBAR_BG,
+            "fg": self.LIGHT_FG,
+            "activebackground": self.SOFT_HOVER,
+            "activeforeground": self.LIGHT_FG,
+            "disabledforeground": "#B6BFC5",
+            "selectcolor": self.ACCENT,
+            "bd": 0,
+            "relief": tk.FLAT,
+            "activeborderwidth": 0,
+        }
+        self.ctx_menu = tk.Menu(self.root, **menu_options)
 
-        # ── 字体子菜单 ──
-        font_menu = tk.Menu(self.ctx_menu, tearoff=0, font=("Microsoft YaHei", 10))
+        font_menu = tk.Menu(self.ctx_menu, **menu_options)
         for f in self.FONT_CHOICES:
             font_menu.add_radiobutton(
                 label=f, variable=self.var_font_family, value=f,
@@ -283,8 +351,7 @@ class ReaderApp(OverlayMixin):
             )
         self.ctx_menu.add_cascade(label="字体", menu=font_menu)
 
-        # ── 字号子菜单 ──
-        size_menu = tk.Menu(self.ctx_menu, tearoff=0, font=("Microsoft YaHei", 10))
+        size_menu = tk.Menu(self.ctx_menu, **menu_options)
         for s in (4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 20, 24, 28):
             size_menu.add_radiobutton(
                 label=f"{s} px", variable=self.var_font_size, value=s,
@@ -292,8 +359,7 @@ class ReaderApp(OverlayMixin):
             )
         self.ctx_menu.add_cascade(label="字号", menu=size_menu)
 
-        # ── 行距子菜单 ──
-        spacing_menu = tk.Menu(self.ctx_menu, tearoff=0, font=("Microsoft YaHei", 10))
+        spacing_menu = tk.Menu(self.ctx_menu, **menu_options)
         for sp in (0, 1, 2, 3, 4, 6, 8, 10, 14, 18):
             spacing_menu.add_radiobutton(
                 label=f"{sp} px", variable=self.var_line_spacing, value=sp,
@@ -302,47 +368,42 @@ class ReaderApp(OverlayMixin):
         self.ctx_menu.add_cascade(label="行距", menu=spacing_menu)
 
         self.ctx_menu.add_separator()
-
-        # ── 透明度调节（窗口/字体独立，0-100% 无极） ──
         self.ctx_menu.add_command(
-            label="透明度调节…（窗口/字体）", command=self._open_opacity_dialog,
+            label="透明度调节…", command=self._open_opacity_dialog,
         )
-
-        # ── 摸鱼模式 ──
-        self.ctx_menu.add_command(label="⬜ 摸鱼模式（半透明+极简）", command=self._toggle_transparent_bg)
-
-        # ── 窗口置顶 ──
+        self.ctx_menu.add_command(
+            label="摸鱼模式", command=self._toggle_transparent_bg,
+        )
         self.ctx_menu.add_checkbutton(
             label="窗口置顶", variable=self.var_topmost,
             command=self._on_topmost_changed,
         )
 
         self.ctx_menu.add_separator()
-
-        # ── 显示/隐藏工具栏 ──
-        self.ctx_menu.add_command(label="显示/隐藏工具栏", command=self._toggle_toolbar)
-
-        # ── 老板键 ──
-        self.ctx_menu.add_command(label="老板键 (Esc)", command=self._on_boss_key)
+        self.ctx_menu.add_command(
+            label="显示 / 隐藏工具栏", command=self._toggle_toolbar,
+        )
+        self.ctx_menu.add_command(
+            label="老板键（Esc）", command=self._on_boss_key,
+        )
 
         self.ctx_menu.add_separator()
-        self.ctx_menu.add_command(label="⬅ 上一页", command=self._on_prev)
-        self.ctx_menu.add_command(label="下一页 ➡", command=self._on_next)
+        self.ctx_menu.add_command(label="上一页", command=self._on_prev)
+        self.ctx_menu.add_command(label="下一页", command=self._on_next)
+
+    def _update_fish_menu_label(self):
+        label = "✓ 摸鱼模式" if self._transparent_bg else "摸鱼模式"
+        self.ctx_menu.entryconfig(5, label=label)
 
     def _show_context_menu(self, event):
-        """弹出右键菜单前，更新摸鱼模式的标签"""
-        label = "✅ 摸鱼模式（半透明+极简）" if self._transparent_bg else "⬜ 摸鱼模式（半透明+极简）"
-        self.ctx_menu.entryconfig(5, label=label)
+        self._update_fish_menu_label()
         self.ctx_menu.post(event.x_root, event.y_root)
 
     def _show_context_menu_center(self, _event=None):
-        """键盘 F2 在窗口中央弹出菜单"""
-        label = "✅ 摸鱼模式（半透明+极简）" if self._transparent_bg else "⬜ 摸鱼模式（半透明+极简）"
-        self.ctx_menu.entryconfig(5, label=label)
+        self._update_fish_menu_label()
         x = self.root.winfo_rootx() + self.root.winfo_width() // 2
         y = self.root.winfo_rooty() + self.root.winfo_height() // 2
         self.ctx_menu.post(x, y)
-
     # ────────────────────────────────────
     #              快捷键
     # ────────────────────────────────────
@@ -492,7 +553,7 @@ class ReaderApp(OverlayMixin):
             # 恢复配色（亮色基准 + 当前窗口透明度）
             self._apply_window_opacity()
             self._apply_text_opacity()
-            self.status_bar.config(fg="#777777")
+            self.status_bar.config(fg=self.MUTED_FG)
             self._rebuild_layout()
             self._toolbar_visible = self._toolbar_before_fish
             if not self._toolbar_visible:
@@ -608,16 +669,15 @@ class ReaderApp(OverlayMixin):
         self.root.geometry(f"+{x}+{y}")
 
     def _rebuild_layout(self):
-        """将所有控件按正确顺序重新 pack"""
+        """将所有控件按正确顺序重新 pack。"""
         for w in (self.toolbar, self.lbl_title, self.text_frame,
                   self.nav_bar, self.status_bar):
             w.pack_forget()
         self.status_bar.pack(fill=X, side=BOTTOM)
         self.toolbar.pack(fill=X)
-        self.lbl_title.pack(fill=X)
-        self.text_frame.pack(fill=BOTH, expand=True, padx=4, pady=2)
+        self.text_frame.pack(fill=BOTH, expand=True, padx=20, pady=(12, 8))
         self.nav_bar.pack(fill=X)
-        self.scrollbar.pack(side=RIGHT, fill=Y)
+        self.scrollbar.pack(side=RIGHT, fill=Y, padx=(0, 2), pady=4)
         self._read_area.pack(side=LEFT, fill=BOTH, expand=True)
         self._schedule_overlay_sync()
 
@@ -628,7 +688,7 @@ class ReaderApp(OverlayMixin):
 
 
     def _open_opacity_dialog(self):
-        """打开透明度调节面板：窗口/字体两条独立滑块，拖动实时预览"""
+        """打开透明度调节面板：窗口和字体两条独立滑块。"""
         if self._opacity_win is not None and self._opacity_win.winfo_exists():
             self._opacity_win.lift()
             return
@@ -637,57 +697,77 @@ class ReaderApp(OverlayMixin):
         win.title("透明度调节")
         win.transient(self.root)
         win.resizable(False, False)
+        win.configure(bg=self.TOOLBAR_BG)
         if self._transparent_bg:
-            # 摸鱼模式下主窗口置顶，面板不置顶会被挡住
             win.attributes("-topmost", True)
         self._opacity_win = win
 
-        F = ("Microsoft YaHei", 10)
+        label_font = ("Microsoft YaHei", 9)
+        label_options = {
+            "bg": self.TOOLBAR_BG,
+            "fg": self.MUTED_FG,
+            "font": label_font,
+        }
 
-        # ── 窗口透明度 ──
-        tk.Label(win, text="窗口透明度", font=F).grid(
-            row=0, column=0, padx=12, pady=(12, 4), sticky="w")
+        tk.Label(win, text="窗口透明度", **label_options).grid(
+            row=0, column=0, padx=(18, 8), pady=(18, 8), sticky="w")
         self._lbl_win_pct = tk.Label(
-            win, text=f"{self._opacity:.0f}%", font=F, width=5, anchor="e")
-        self._lbl_win_pct.grid(row=0, column=2, padx=12, pady=(12, 4))
+            win, text=f"{self._opacity:.0f}%", bg=self.TOOLBAR_BG,
+            fg=self.LIGHT_FG, font=label_font, width=5, anchor="e")
+        self._lbl_win_pct.grid(row=0, column=2, padx=(8, 18), pady=(18, 8))
         self._scale_win = ttk.Scale(
             win, from_=0, to=100, length=220, value=self._opacity,
             command=lambda v: self._on_opacity_scale("win", v),
         )
-        self._scale_win.grid(row=0, column=1, padx=4, pady=(12, 4))
+        self._scale_win.grid(row=0, column=1, padx=4, pady=(18, 8))
 
-        # ── 字体透明度 ──
-        tk.Label(win, text="字体透明度", font=F).grid(
-            row=1, column=0, padx=12, pady=4, sticky="w")
+        tk.Label(win, text="文字透明度", **label_options).grid(
+            row=1, column=0, padx=(18, 8), pady=8, sticky="w")
         self._lbl_text_pct = tk.Label(
-            win, text=f"{self._text_opacity:.0f}%", font=F, width=5, anchor="e")
-        self._lbl_text_pct.grid(row=1, column=2, padx=12, pady=4)
+            win, text=f"{self._text_opacity:.0f}%", bg=self.TOOLBAR_BG,
+            fg=self.LIGHT_FG, font=label_font, width=5, anchor="e")
+        self._lbl_text_pct.grid(row=1, column=2, padx=(8, 18), pady=8)
         self._scale_text = ttk.Scale(
             win, from_=0, to=100, length=220, value=self._text_opacity,
             command=lambda v: self._on_opacity_scale("text", v),
         )
-        self._scale_text.grid(row=1, column=1, padx=4, pady=4)
+        self._scale_text.grid(row=1, column=1, padx=4, pady=8)
 
-        # ── 按钮行 ──
-        btns = tk.Frame(win)
-        btns.grid(row=2, column=0, columnspan=3, pady=(4, 6))
-        ttk.Button(btns, text="恢复默认", width=10,
-                   command=self._reset_opacity).pack(side=LEFT, padx=6)
-        ttk.Button(btns, text="关闭", width=10, bootstyle=PRIMARY,
-                   command=win.destroy).pack(side=LEFT, padx=6)
+        btns = tk.Frame(win, bg=self.TOOLBAR_BG)
+        btns.grid(row=2, column=0, columnspan=3, pady=(12, 8))
+        reset_button = tk.Button(
+            btns, text="恢复默认", width=10, padx=10, pady=6,
+            command=self._reset_opacity, bg=self.TOOLBAR_BG,
+            fg=self.LIGHT_FG, activebackground=self.SOFT_HOVER,
+            activeforeground=self.LIGHT_FG, relief=tk.FLAT, bd=0,
+            highlightthickness=1, highlightbackground=self.BORDER,
+            cursor="hand2", takefocus=0, font=label_font,
+        )
+        reset_button.pack(side=LEFT, padx=5)
+        self._bind_button_hover(reset_button, self.TOOLBAR_BG, self.SOFT_HOVER)
 
-        # ── 语义说明 ──
-        tk.Label(win, text="窗口透明度为整窗淡出（桌面透出）；文字在独立浮层中保持恒定",
-                 font=("Microsoft YaHei", 8), fg="#999999").grid(
-            row=3, column=0, columnspan=3, padx=12, pady=(0, 10))
+        close_button = tk.Button(
+            btns, text="完成", width=10, padx=10, pady=6,
+            command=win.destroy, bg=self.ACCENT, fg="#FFFFFF",
+            activebackground=self.ACCENT_HOVER, activeforeground="#FFFFFF",
+            relief=tk.FLAT, bd=0, highlightthickness=0,
+            cursor="hand2", takefocus=0, font=("Microsoft YaHei", 9, "bold"),
+        )
+        close_button.pack(side=LEFT, padx=5)
+        self._bind_button_hover(close_button, self.ACCENT, self.ACCENT_HOVER)
 
-        # 初始位置：主窗口中央
+        tk.Label(
+            win,
+            text="窗口透明度作用于整个窗口；文字由独立浮层渲染，两者互不影响。",
+            bg=self.TOOLBAR_BG, fg=self.MUTED_FG,
+            font=("Microsoft YaHei", 8),
+        ).grid(row=3, column=0, columnspan=3, padx=18, pady=(2, 16))
+
         win.update_idletasks()
         x = self.root.winfo_rootx() + (self.root.winfo_width() - win.winfo_width()) // 2
         y = self.root.winfo_rooty() + (self.root.winfo_height() - win.winfo_height()) // 2
         win.geometry(f"+{x}+{y}")
-        self.var_status.set("透明度调节面板已打开 — 拖动滑块实时预览")
-
+        self.var_status.set("透明度调节面板已打开")
     def _on_opacity_scale(self, which: str, value):
         """滑块拖动回调：实时应用 + 更新百分比标签"""
         v = float(value)
@@ -740,7 +820,7 @@ class ReaderApp(OverlayMixin):
             self.var_status.set("工具栏已隐藏 — 右键菜单可恢复")
         else:
             # 重新 pack 到最顶部
-            self.toolbar.pack(fill=X, before=self.lbl_title)
+            self.toolbar.pack(fill=X, before=self.text_frame)
             self._toolbar_visible = True
             self.var_status.set("工具栏已显示")
 
