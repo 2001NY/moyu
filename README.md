@@ -10,7 +10,9 @@
 |------|------|
 | 📖 网页抓取 | 自动识别编码、重建段落、清理广告/导航、还原动态字体并识别「下一章」链接 |
 | ⚡ 页面预取 | 当前页显示后再后台缓存后续两页，翻页时优先从缓存立即显示 |
+| 🔄 翻页方式 | 默认滚动到边界自动翻页；可在右键菜单切换手动翻页并显示按钮 |
 | 📂 TXT 导入 | 打开本地 TXT 文件，自动按章节标题分章，无章节时按字数分页 |
+| 📚 书架 | TXT 导入后自动入库，记录章节进度，支持续读、移出和清理失效文件 |
 | 🐟 摸鱼模式 | 白色半透明 + 无边框 + 窗口置顶，融入桌面背景 |
 | 🚨 老板键 | 按 `Esc` 一键最小化，摸鱼模式下同样生效 |
 | 🎨 外观调节 | 右键菜单调节字体、字号、行距、窗口/字体透明度（0-100% 无极滑块，独立调节） |
@@ -27,6 +29,7 @@
 | `↑` / `↓` | 滚动正文 |
 | `鼠标滚轮` | 滚动正文；滚到底/顶后继续滚动可翻页 |
 | `Ctrl+O` | 打开 TXT 文件 |
+| `Ctrl+B` | 打开书架 |
 | `F2` | 在窗口中央弹出右键菜单 |
 | `右键` | 打开设置菜单 |
 
@@ -80,19 +83,32 @@ powershell -ExecutionPolicy Bypass -File .\启动.ps1
 ```
 
 不要在没有激活项目虚拟环境时直接运行 `python main.py`；这可能调用系统或 Conda 的 Python，并报 `No module named 'ttkbootstrap'`。
+
 ## 🧩 项目结构
 
 ```text
 moyu_reader/
-  app.py       # 窗口交互、页面导航、缓存与业务编排
-  overlay.py   # Pillow 正文渲染和透明浮层
-  web.py       # 网页抓取、正文清洗、下一页识别、动态字体
-  txt.py       # TXT 加载与章节分页
-  win32.py     # Windows API 声明
-  __main__.py  # python -m moyu_reader 入口
+  app.py          # 窗口交互、页面导航、缓存与业务编排
+  overlay.py      # Pillow 正文渲染和透明浮层
+  web.py          # 网页抓取、正文清洗、下一页识别、动态字体
+  txt.py          # TXT 加载与章节分页
+  bookshelf.py    # 书架数据持久化与阅读进度
+  bookshelf_ui.py # 书架管理窗口
+  win32.py        # Windows API 声明
+  __main__.py     # python -m moyu_reader 入口
 main.py        # 兼容入口，保持 python main.py 可用
 启动.ps1       # Windows PowerShell 快速启动脚本
 ```
+
+## 📚 书架数据
+
+TXT 文件成功导入后会自动加入书架，并保存最近阅读章节。书架数据保存在：
+
+```text
+%APPDATA%\MoyuReader\bookshelf.json
+```
+
+书架窗口支持打开续读、移出书目以及清理已经失效的文件路径。
 
 ## 📦 依赖
 

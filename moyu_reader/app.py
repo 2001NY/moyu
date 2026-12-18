@@ -12,12 +12,14 @@ from tkinter import filedialog, messagebox
 import ttkbootstrap as ttk
 from ttkbootstrap.constants import BOTH, BOTTOM, CENTER, LEFT, RIGHT, W, X, Y
 
+from .bookshelf import Bookshelf
+from .bookshelf_ui import BookshelfUIMixin
 from .overlay import OverlayMixin
 from .txt import TxtBook
 from .web import WebFetcher
 
 
-class ReaderApp(OverlayMixin):
+class ReaderApp(OverlayMixin, BookshelfUIMixin):
     # 默认配置
     DEFAULT_FONT_FAMILY = "Microsoft YaHei"
     DEFAULT_FONT_SIZE = 10
@@ -25,7 +27,7 @@ class ReaderApp(OverlayMixin):
     PREFETCH_PAGES = 2
     PAGE_CACHE_LIMIT = 20
     WHEEL_TURN_COOLDOWN = 0.45
-    MIN_WINDOW_SIZE = (520, 380)
+    MIN_WINDOW_SIZE = (700, 400)
     MIN_FISH_SIZE = (240, 160)
     RESIZE_EDGE = 10
     FONT_CHOICES = [
@@ -88,10 +90,8 @@ class ReaderApp(OverlayMixin):
         # 叠加，与主窗 -alpha（窗口透明度）互不干扰。
         self._text_win = tk.Toplevel(self.root)
         self._text_win.overrideredirect(True)
-        # ⚠️ 两条例约（矩阵实验实证，违反即 ULW 返回成功但屏幕空白）：
-        # 1) 不能设属主（GWLP_HWNDPARENT）——属主关系会让 DWM 不再合成
-        #    UpdateLayeredWindow 内容。层级改用 lift(aboveThis=root) 维持。
-        # 2) WS_EX_LAYERED 与 ULW 都必须在窗口「已映射」后设置/调用（见 _build_ui）。
+        # WS_EX_LAYERED 与 ULW 都在窗口映射后设置；映射后把浮层绑定为主窗的原生 owned window，
+        # 这样 Windows 会原子地最小化、恢复和销毁主窗与正文浮层。
         self._text_win.withdraw()
 
         # 浮层渲染状态（UpdateLayeredWindow 源位图 + 位置/滚动）
@@ -139,6 +139,7 @@ class ReaderApp(OverlayMixin):
         self.next_url: str | None = None
         self.history: list[str] = []
         self.txt_book: TxtBook | None = None
+        self.bookshelf = Bookshelf()
         self.is_web_mode = True
         self._fetching = False
         self._loading_txt = False
@@ -150,6 +151,8 @@ class ReaderApp(OverlayMixin):
         self._text_opacity = 100          # 字体透明度（%），与窗口透明度独立调节
         # 透明度调节面板（单实例）及控件引用
         self._opacity_win = None
+        self._bookshelf_win = None
+        self._shelf_books = []
         self._scale_win = None
         self._scale_text = None
         self._lbl_win_pct = None
@@ -169,6 +172,7 @@ class ReaderApp(OverlayMixin):
         self.var_status = tk.StringVar(value="")
         self.var_url = tk.StringVar()
         self.var_page_info = tk.StringVar()
+        self.var_page_mode = tk.StringVar(value="auto")
 
         self._build_ui()
         self._build_context_menu()
@@ -206,7 +210,7 @@ class ReaderApp(OverlayMixin):
 
         self.entry_url = tk.Entry(
             self.toolbar, textvariable=self.var_url,
-            width=55, relief=tk.FLAT, bd=0,
+            width=20, relief=tk.FLAT, bd=0,
             bg="#F7F8F9", fg=self.LIGHT_FG,
             insertbackground=self.LIGHT_FG,
             selectbackground="#CFE0E1", selectforeground=self.LIGHT_FG,
@@ -228,6 +232,20 @@ class ReaderApp(OverlayMixin):
         self.btn_fetch.pack(side=LEFT)
         self._bind_button_hover(self.btn_fetch, self.ACCENT, self.ACCENT_HOVER)
 
+        self.btn_bookshelf = tk.Button(
+            self.toolbar, text="书架", command=self._open_bookshelf,
+            width=6, padx=10, pady=8,
+            bg=self.TOOLBAR_BG, fg=self.LIGHT_FG,
+            activebackground=self.SOFT_HOVER, activeforeground=self.LIGHT_FG,
+            disabledforeground="#B6BFC5", relief=tk.FLAT, bd=0,
+            highlightthickness=1, highlightbackground=self.BORDER,
+            highlightcolor=self.BORDER, cursor="hand2", takefocus=0,
+            font=("Microsoft YaHei", 9),
+        )
+        self.btn_bookshelf.pack(side=LEFT, padx=(10, 0))
+        self._bind_button_hover(
+            self.btn_bookshelf, self.TOOLBAR_BG, self.SOFT_HOVER,
+        )
         self.btn_open = tk.Button(
             self.toolbar, text="打开 TXT", command=self._on_open_txt,
             width=9, padx=10, pady=8,
@@ -305,10 +323,12 @@ class ReaderApp(OverlayMixin):
         self.btn_next.pack(side=RIGHT)
         self._bind_button_hover(self.btn_next, self.WINDOW_BG, self.SOFT_HOVER)
         self.btn_next.config(state=tk.DISABLED)
+        self._apply_page_mode()
 
         self._apply_window_opacity()
         self.root.update_idletasks()
         self._text_win.deiconify()
+        self._ensure_overlay_owned_by_root()
         self._ensure_overlay_layered()
         self._sync_text_overlay()
 
@@ -367,13 +387,25 @@ class ReaderApp(OverlayMixin):
             )
         self.ctx_menu.add_cascade(label="行距", menu=spacing_menu)
 
+        page_mode_menu = tk.Menu(self.ctx_menu, **menu_options)
+        page_mode_menu.add_radiobutton(
+            label="滚动自动翻页", variable=self.var_page_mode, value="auto",
+            command=self._apply_page_mode,
+        )
+        page_mode_menu.add_radiobutton(
+            label="手动翻页", variable=self.var_page_mode, value="manual",
+            command=self._apply_page_mode,
+        )
+        self.ctx_menu.add_cascade(label="翻页方式", menu=page_mode_menu)
         self.ctx_menu.add_separator()
         self.ctx_menu.add_command(
             label="透明度调节…", command=self._open_opacity_dialog,
         )
+        self._fish_menu_index = self.ctx_menu.index("end") + 1
         self.ctx_menu.add_command(
             label="摸鱼模式", command=self._toggle_transparent_bg,
         )
+        self.ctx_menu.add_command(label="书架", command=self._open_bookshelf)
         self.ctx_menu.add_checkbutton(
             label="窗口置顶", variable=self.var_topmost,
             command=self._on_topmost_changed,
@@ -393,7 +425,7 @@ class ReaderApp(OverlayMixin):
 
     def _update_fish_menu_label(self):
         label = "✓ 摸鱼模式" if self._transparent_bg else "摸鱼模式"
-        self.ctx_menu.entryconfig(5, label=label)
+        self.ctx_menu.entryconfig(self._fish_menu_index, label=label)
 
     def _show_context_menu(self, event):
         self._update_fish_menu_label()
@@ -415,6 +447,7 @@ class ReaderApp(OverlayMixin):
             target.bind("<Left>", self._on_prev_key)
             target.bind("<Right>", self._on_next_key)
             target.bind("<Control-o>", lambda e: self._on_open_txt())
+            target.bind("<Control-b>", self._on_bookshelf_key)
             target.bind("<Up>", self._on_scroll_up_key)
             target.bind("<Down>", self._on_scroll_down_key)
             target.bind("<Prior>", self._on_page_up_key)
@@ -435,15 +468,14 @@ class ReaderApp(OverlayMixin):
         self.root.bind("<Configure>", self._schedule_overlay_sync)
         self._read_area.bind("<Configure>", self._schedule_overlay_sync)
         self.text_frame.bind("<Configure>", self._schedule_overlay_sync)
-        # 无属主方案：主窗被激活/点击时把浮层重新抬到主窗之上（属主关系会禁用 ULW 合成）
+        # 主窗被激活/点击时重新确认 owned 浮层与工具面板的原生层级
         self.root.bind("<FocusIn>", self._raise_reader_layers)
         self.root.bind("<Activate>", self._raise_reader_layers)
         self.root.bind("<Button-1>", self._on_root_click)
         # 从最小化恢复（老板键/任务栏）：重新显示并对齐文字浮层
         self.root.bind("<Map>", self._on_window_restored)
-        # 主窗口被最小化（任务栏点击 / 老板键）：无边框浮层不会被系统自动
-        # 隐藏，这里手动 withdraw，避免浮层单独残留在桌面上
-        self.root.bind("<Unmap>", self._on_window_unmapped)
+        self.root.bind("<Visibility>", self._on_window_restored, add="+")
+        # 正文窗口是主窗的 owned window，会随主窗一起隐藏和恢复。
 
     def _on_mousewheel(self, event):
         if not event.delta:
@@ -457,6 +489,8 @@ class ReaderApp(OverlayMixin):
         before = self._scroll
         self._scroll_by(lines)
         if self._scroll != before:
+            return
+        if self.var_page_mode.get() != "auto":
             return
         if self._fetching or self._loading_txt:
             return
@@ -531,7 +565,10 @@ class ReaderApp(OverlayMixin):
             self._opacity_before_fish = self._opacity
             self._toolbar_before_fish = self._toolbar_visible
             self.root.minsize(*self.MIN_FISH_SIZE)
+            self._detach_overlay_owner()
             self.root.overrideredirect(True)           # 去标题栏
+            self._ensure_overlay_owned_by_root()
+            self.root.after_idle(self._ensure_overlay_owned_by_root)
             self._opacity = 35                         # 摸鱼模式默认 35%
             self._apply_topmost()                      # 主窗与浮层一起置顶
             # 白色基准 + 整窗 alpha 淡出（真透明，桌面透出）
@@ -546,7 +583,10 @@ class ReaderApp(OverlayMixin):
             self._toolbar_visible = False
         else:
             # ── 关闭摸鱼 ──
+            self._detach_overlay_owner()
             self.root.overrideredirect(False)
+            self._ensure_overlay_owned_by_root()
+            self.root.after_idle(self._ensure_overlay_owned_by_root)
             self.root.minsize(*self.MIN_WINDOW_SIZE)
             self._opacity = self._opacity_before_fish
             self._apply_topmost()
@@ -677,6 +717,7 @@ class ReaderApp(OverlayMixin):
         self.toolbar.pack(fill=X)
         self.text_frame.pack(fill=BOTH, expand=True, padx=20, pady=(12, 8))
         self.nav_bar.pack(fill=X)
+        self._apply_page_mode()
         self.scrollbar.pack(side=RIGHT, fill=Y, padx=(0, 2), pady=4)
         self._read_area.pack(side=LEFT, fill=BOTH, expand=True)
         self._schedule_overlay_sync()
@@ -689,8 +730,9 @@ class ReaderApp(OverlayMixin):
 
     def _open_opacity_dialog(self):
         """打开透明度调节面板：窗口和字体两条独立滑块。"""
+        self._close_bookshelf_window()
         if self._opacity_win is not None and self._opacity_win.winfo_exists():
-            self._raise_opacity_window()
+            self._raise_reader_panel()
             self._opacity_win.focus_set()
             return
 
@@ -700,7 +742,7 @@ class ReaderApp(OverlayMixin):
         win.transient(self.root)
         win.resizable(False, False)
         win.configure(bg=self.TOOLBAR_BG)
-        if self._transparent_bg:
+        if self._transparent_bg or self.var_topmost.get():
             win.attributes("-topmost", True)
         self._opacity_win = win
 
@@ -750,7 +792,7 @@ class ReaderApp(OverlayMixin):
 
         close_button = tk.Button(
             btns, text="完成", width=10, padx=10, pady=6,
-            command=win.destroy, bg=self.ACCENT, fg="#FFFFFF",
+            command=self._close_opacity_window, bg=self.ACCENT, fg="#FFFFFF",
             activebackground=self.ACCENT_HOVER, activeforeground="#FFFFFF",
             relief=tk.FLAT, bd=0, highlightthickness=0,
             cursor="hand2", takefocus=0, font=("Microsoft YaHei", 9, "bold"),
@@ -759,11 +801,27 @@ class ReaderApp(OverlayMixin):
         self._bind_button_hover(close_button, self.ACCENT, self.ACCENT_HOVER)
 
 
-        win.bind("<FocusIn>", lambda _event: self._raise_opacity_window(), add="+")
-        win.update_idletasks()
+        self._present_dialog(win)
 
-        width = max(win.winfo_reqwidth(), win.winfo_width())
-        height = max(win.winfo_reqheight(), win.winfo_height())
+    def _close_opacity_window(self):
+        win = self._opacity_win
+        self._opacity_win = None
+        if win is not None:
+            try:
+                if win.winfo_exists():
+                    win.destroy()
+            except tk.TclError:
+                pass
+
+    def _present_dialog(self, win, size=None):
+        """将工具窗口精确居中，并维持其位于正文浮层之上。"""
+        win.bind("<FocusIn>", lambda _event: self._raise_reader_panel(), add="+")
+        win.update_idletasks()
+        width = win.winfo_reqwidth()
+        height = win.winfo_reqheight()
+        if size is not None:
+            width = max(width, int(size[0]))
+            height = max(height, int(size[1]))
         x = self.root.winfo_rootx() + (self.root.winfo_width() - width) // 2
         y = self.root.winfo_rooty() + (self.root.winfo_height() - height) // 2
         x = max(0, min(x, win.winfo_screenwidth() - width))
@@ -784,10 +842,8 @@ class ReaderApp(OverlayMixin):
         y = max(0, min(y, win.winfo_screenheight() - height))
         win.geometry(f"{width}x{height}+{x}+{y}")
         win.update_idletasks()
-
         self._raise_reader_layers()
         win.focus_set()
-
     def _on_opacity_scale(self, which: str, value):
         """滑块拖动回调：实时应用 + 更新百分比标签"""
         v = float(value)
@@ -826,15 +882,31 @@ class ReaderApp(OverlayMixin):
         enabled = self._transparent_bg or self.var_topmost.get()
         self.root.attributes("-topmost", enabled)
         self._text_win.attributes("-topmost", enabled)
-        try:
-            if (self._opacity_win is not None
-                    and self._opacity_win.winfo_exists()):
-                self._opacity_win.attributes("-topmost", enabled)
-        except tk.TclError:
-            pass
+        for attribute in ("_bookshelf_win", "_opacity_win"):
+            panel = getattr(self, attribute, None)
+            if panel is None:
+                continue
+            try:
+                if panel.winfo_exists():
+                    panel.attributes("-topmost", enabled)
+            except tk.TclError:
+                pass
         if enabled:
             self._raise_reader_layers()
 
+    def _apply_page_mode(self, _event=None):
+        """自动滚动模式隐藏翻页按钮；手动模式才显示。"""
+        manual = (
+            self.var_page_mode.get() == "manual"
+            and not self._transparent_bg
+        )
+        for widget in (self.btn_prev, self.lbl_page_info, self.btn_next):
+            widget.pack_forget()
+        if manual:
+            self.btn_prev.pack(side=LEFT)
+        self.lbl_page_info.pack(side=LEFT, fill=X, expand=True)
+        if manual:
+            self.btn_next.pack(side=RIGHT)
     def _toggle_toolbar(self):
         """显示/隐藏顶部工具栏"""
         if self._transparent_bg:
@@ -850,38 +922,29 @@ class ReaderApp(OverlayMixin):
     def _on_boss_key(self):
         if self._transparent_bg:
             # 摸鱼模式下 overrideredirect(True) 导致 iconify() 在 Windows 上无效
-            # 先临时关闭 overrideredirect 再最小化，恢复时重新启用
+            # 先临时关闭 overrideredirect 再最小化，恢复时重新启用。
+            self._detach_overlay_owner()
             self.root.overrideredirect(False)
-        # 浮层是独立顶层窗口，主窗最小化时先隐藏，避免单独残留在桌面上。
-        self._text_win.withdraw()
+            self.root.update_idletasks()
+            self._ensure_overlay_owned_by_root()
+            self._ensure_overlay_layered()
+        # 正文窗口是主窗的 owned window，Windows 会随主窗一起隐藏。
         self.root.iconify()
 
     def _on_window_restored(self, event=None):
-        """从最小化恢复：重新显示并对齐文字浮层；
-        摸鱼模式下重新启用无边框 + 淡出 + 置顶。
-        绑定常驻（最小化多少次都有效），操作是幂等的。"""
-        if event is not None and event.widget != self.root:
+        """主窗恢复后，恢复主窗模式并重新同步其 owned 正文窗口。"""
+        if self._closing or (event is not None and event.widget != self.root):
             return
-        self._text_win.deiconify()
-        self._text_win.overrideredirect(True)
-        # overrideredirect 切换可能重置分层样式；映射状态下重挂，再对齐 + blit + lift
-        self._ensure_overlay_layered()
-        self._overlay_target = None
-        self._sync_text_overlay(force=True)
-        if self._transparent_bg:
+        if self._transparent_bg and not self.root.overrideredirect():
+            self._detach_overlay_owner()
             self.root.overrideredirect(True)
             self.root.attributes("-alpha", self._opacity / 100.0)
             self._apply_topmost()
-
-    def _on_window_unmapped(self, event=None):
-        """主窗口被最小化（任务栏点击 / 老板键）时，隐藏文字浮层。
-        无边框浮层（overrideredirect）系统不会随主窗口自动隐藏，
-        若放任不管会单独残留在桌面上。恢复时由 <Map> 绑定
-        （_on_window_restored）重新显示并对齐。"""
-        if event is not None and event.widget != self.root:
-            return
-        self._text_win.withdraw()
-
+        self._ensure_overlay_owned_by_root()
+        # owned ULW 窗口随主窗隐藏后表面会被清空；恢复事件内立即重绘，
+        # 不依赖定时器，也不会让文字先于主窗出现。
+        self._overlay_target = None
+        self._schedule_overlay_sync()
     # ────────────────────────────────────
     #              字体应用
     # ────────────────────────────────────
@@ -1130,6 +1193,13 @@ class ReaderApp(OverlayMixin):
         )
         if not filepath:
             return
+        saved = self.bookshelf.get(filepath)
+        resume_index = saved.chapter_index if saved is not None else None
+        self._load_txt_path(filepath, resume_index=resume_index)
+
+    def _load_txt_path(self, filepath: str, resume_index: int | None = None):
+        if self._loading_txt:
+            return
 
         # 文件读取和编码检测可能耗时；取消上一轮网页加载并放到后台线程。
         self._load_generation += 1
@@ -1144,7 +1214,9 @@ class ReaderApp(OverlayMixin):
             try:
                 book = TxtBook(filepath)
                 self._post_ui(
-                    lambda: self._on_txt_loaded(filepath, book, generation)
+                    lambda: self._on_txt_loaded(
+                        filepath, book, generation, resume_index,
+                    )
                 )
             except Exception as err:
                 msg = str(err)
@@ -1153,19 +1225,29 @@ class ReaderApp(OverlayMixin):
                 )
 
         threading.Thread(target=_load, daemon=True).start()
-
-    def _on_txt_loaded(self, filepath: str, book: TxtBook, generation: int):
+    def _on_txt_loaded(
+            self, filepath: str, book: TxtBook, generation: int,
+            resume_index: int | None = None):
         if generation != self._load_generation:
             return
         self._loading_txt = False
         self.btn_open.config(state=tk.NORMAL)
         self._set_web_font(None, [])
+        if resume_index is not None:
+            book.go_to(resume_index)
+        shelf_error = None
+        try:
+            self.bookshelf.add(filepath)
+        except OSError as err:
+            shelf_error = err
         self.txt_book = book
         self.is_web_mode = False
         self.next_url = None
         self.history.clear()
         self._show_txt_page()
         self.var_status.set("")
+        if shelf_error is not None:
+            messagebox.showerror("书架", f"无法保存书架数据：\n{shelf_error}")
 
 
     def _on_txt_error(self, msg: str, generation: int):
@@ -1184,6 +1266,14 @@ class ReaderApp(OverlayMixin):
         self.btn_prev.config(state=tk.NORMAL if self.txt_book.has_prev() else tk.DISABLED)
         self.btn_next.config(state=tk.NORMAL if self.txt_book.has_next() else tk.DISABLED)
         self.var_page_info.set(f"{self.txt_book.current_index + 1} / {self.txt_book.total}")
+        try:
+            self.bookshelf.update_progress(
+                self.txt_book.filepath,
+                self.txt_book.current_index,
+                self.txt_book.total,
+            )
+        except OSError:
+            pass
 
     # ────────────────────────────────────
     #               翻页

@@ -13,7 +13,7 @@ except Exception:
 
 from .win32 import (
     _AC_SRC_ALPHA, _BITMAPINFOHEADER, _BLENDFUNCTION, _GW_OWNER,
-    _GWL_EXSTYLE, _GWLP_WNDPROC, _POINT, _RECT, _SIZE,
+    _GWL_EXSTYLE, _GWLP_HWNDPARENT, _GWLP_WNDPROC, _POINT, _RECT, _SIZE,
     _SWP_FRAMECHANGED, _SWP_NOACTIVATE, _SWP_NOZORDER, _ULW_ALPHA,
     _WM_MOUSEWHEEL, _WNDPROC, _WS_EX_LAYERED, _gdi32, _kernel32, _user32,
 )
@@ -53,11 +53,12 @@ class OverlayMixin:
         self._overlay_target = target
         self._ov_x, self._ov_y = x, y
         self._ov_w, self._ov_h = w, h
+        self._ensure_overlay_owned_by_root()
         self._position_overlay_window(x, y, w, h)
         if self._ov_img is None or w != self._ov_src_w or h > self._ov_src_h:
             self._render_overlay()
         self._blit_overlay()
-        # 无属主方案下正文浮层需要单独维持层级；同时确保透明度面板不被压到下面。
+        # 正文为主窗的 owned window；工具面板打开时仍将其保持在正文之上。
         self._raise_reader_layers()
 
     def _top_level_hwnd(self, window):
@@ -72,6 +73,37 @@ class OverlayMixin:
         """Tk 在 Windows 上把 Toplevel 包在 TkTopLevel 中；winfo_id() 是
         受父窗口裁剪的 TkChild。移动/缩放必须作用于外层 TkTopLevel。"""
         return self._top_level_hwnd(self._text_win)
+
+    def _detach_overlay_owner(self):
+        """在主窗切换边框、重建外层 HWND 之前解除 owner，避免正文被系统销毁。"""
+        if _user32 is None:
+            return
+        try:
+            overlay = int(self._overlay_wrapper_hwnd())
+            if overlay and _user32.IsWindow(overlay):
+                _user32.SetWindowLongPtrW(
+                    overlay, _GWLP_HWNDPARENT, ctypes.c_void_p(0),
+                )
+        except Exception as e:
+            self._dbg("detach overlay owner exception %r" % e)
+
+    def _ensure_overlay_owned_by_root(self):
+        """把正文窗口设为原生 owned window，使最小化与恢复由 Windows 原子处理。"""
+        if _user32 is None:
+            return
+        try:
+            overlay = int(self._overlay_wrapper_hwnd())
+            owner = int(self._top_level_hwnd(self.root))
+            if not overlay or not owner:
+                return
+            current = int(_user32.GetWindow(overlay, _GW_OWNER) or 0)
+            if current == owner:
+                return
+            _user32.SetWindowLongPtrW(
+                overlay, _GWLP_HWNDPARENT, ctypes.c_void_p(owner),
+            )
+        except Exception as e:
+            self._dbg("set overlay owner exception %r" % e)
 
     def _position_overlay_window(self, x, y, w, h):
         """同步外层窗口矩形，内部的 TkChild 再按相对坐标做 ULW 合成。"""
@@ -567,27 +599,36 @@ class OverlayMixin:
                 self._text_win.lift(self.root)
         except tk.TclError:
             pass
-        self._raise_opacity_window()
+        self._ensure_overlay_owned_by_root()
+        self._raise_reader_panel()
 
-    def _raise_opacity_window(self, _event=None):
-        """透明度面板打开时，将其置于正文浮层之上。"""
-        win = getattr(self, "_opacity_win", None)
-        if win is None:
+    def _raise_reader_panel(self, _event=None):
+        """将当前打开的书架或透明度面板置于正文浮层之上。"""
+        panel = None
+        for attribute in ("_bookshelf_win", "_opacity_win"):
+            candidate = getattr(self, attribute, None)
+            if candidate is None:
+                continue
+            try:
+                if candidate.winfo_exists() and candidate.winfo_viewable():
+                    panel = candidate
+                    break
+            except tk.TclError:
+                continue
+        if panel is None:
             return
         try:
-            if not win.winfo_exists() or not win.winfo_viewable():
-                return
-            win.lift()
-            self._order_overlay_below_opacity_window(win)
+            panel.lift()
+            self._order_overlay_below_panel(panel)
         except tk.TclError:
             pass
 
-    def _order_overlay_below_opacity_window(self, dialog):
-        """用 Win32 精确排出「面板 → 正文浮层 → 主窗」的 Z-order。
+    def _raise_opacity_window(self, _event=None):
+        """兼容旧调用：按当前实际打开的工具面板校正层级。"""
+        self._raise_reader_panel()
 
-        Tk 的 lift() 在提升 transient 对话窗时会连带抬升其 owner，
-        可能把正文浮层压到主窗下面，因此最后一步必须由 SetWindowPos 完成。
-        """
+    def _order_overlay_below_panel(self, dialog):
+        """用 Win32 精确排出「面板 → 正文浮层 → 主窗」的 Z-order。"""
         if _user32 is None or self._closing:
             return
         try:
@@ -597,13 +638,12 @@ class OverlayMixin:
             dialog_hwnd = self._top_level_hwnd(dialog)
             if not overlay or not dialog_hwnd:
                 return
-            # hWndInsertAfter=dialog：正文浮层紧邻透明度面板下方，但仍高于主窗。
             _user32.SetWindowPos(
                 overlay, ctypes.c_void_p(dialog_hwnd),
                 0, 0, 0, 0, _SWP_ORDER_ONLY,
             )
         except Exception as e:
-            self._dbg("order overlay under opacity dialog exception %r" % e)
+            self._dbg("order overlay under panel exception %r" % e)
 
     def _raise_overlay(self):
         """主窗透明度变化可能改变浮层层级，重新校正整套窗口顺序。"""
@@ -677,7 +717,6 @@ class OverlayMixin:
                 old_proc = _user32.GetWindowLongPtrW(hwnd, _GWLP_WNDPROC)
                 if not old_proc:
                     continue
-
                 def proc(h, msg, wparam, lparam, _old=old_proc):
                     if msg == _WM_MOUSEWHEEL:
                         try:
